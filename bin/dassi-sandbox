@@ -30,6 +30,8 @@ extension_dir="${DASSI_EXTENSION_DIR:-/opt/dassi/extension}"
 profile_dir="${DASSI_PROFILE_DIR:-$(mktemp -d)}"
 chrome_bin="${CHROME_BIN:-chromium}"
 [ -f "$extension_dir/manifest.json" ] || fail "no extension at $extension_dir"
+# Chromium writes an index of the build's block rule into this folder, and refuses to load it otherwise.
+[ -w "$extension_dir" ] || fail "$extension_dir must be writable by the user that runs the browser"
 
 # shellcheck disable=SC2086 # CHROME_FLAGS is a list of flags
 "$chrome_bin" --headless=new --no-sandbox --disable-gpu --disable-dev-shm-usage \
@@ -45,13 +47,17 @@ trap 'kill "$chrome_pid" 2>/dev/null || true' EXIT
 field() { node -e 'let s="";process.stdin.on("data",(d)=>(s+=d)).on("end",()=>{try{const v=new Function("r","return "+process.argv[1])(JSON.parse(s));if(v!==undefined&&v!==null)console.log(v)}catch{}})' "$1"; }
 
 connected=""
-for _ in $(seq 1 120); do
+deadline=$((SECONDS + 60))
+while [ "$SECONDS" -lt "$deadline" ]; do
   kill -0 "$chrome_pid" 2>/dev/null || { tail -n 20 "$profile_dir/chromium.log" >&2; fail "the browser exited"; }
   connected="$(dassi list-profiles --json 2>/dev/null | field 'r.data[0].id' || true)"
   [ -n "$connected" ] && break
   sleep 0.5
 done
-[ -n "$connected" ] || fail "the browser did not connect to the dassi CLI within 60s"
+if [ -z "$connected" ]; then
+  grep -a 'Extension error' "$profile_dir/chromium.log" >&2 || true
+  fail "the browser did not connect to the dassi CLI within 60s"
+fi
 
 settings="$(node -e 'const e=process.env;const n=(v)=>(v?Number(v):null);console.log(JSON.stringify({action:"standalone_configure",endpoint:e.DASSI_MODEL_ENDPOINT,apiKey:e.DASSI_MODEL_API_KEY,model:e.DASSI_MODEL,contextWindow:n(e.DASSI_MODEL_CONTEXT_WINDOW),maxTokens:n(e.DASSI_MODEL_MAX_TOKENS)}))')"
 configured="$(dassi raw "$settings" --json || true)"

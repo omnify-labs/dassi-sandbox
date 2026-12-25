@@ -25,13 +25,17 @@ RUN apt-get update \
 
 RUN npm install -g "@dassi_ai/cli@${DASSI_CLI_VERSION}"
 
+RUN useradd --create-home dassi
+
+# Owned by the browser's user: when Chromium loads the build it writes an index
+# of the build's block rule into this folder, and refuses to load it otherwise.
 RUN --mount=from=archive,target=/archive \
     mkdir -p /opt/dassi/extension \
- && tar -xzf /archive/dassi-standalone.tgz -C /opt/dassi/extension
+ && tar -xzf /archive/dassi-standalone.tgz -C /opt/dassi/extension \
+ && chown -R dassi:dassi /opt/dassi
 
 COPY bin/dassi-sandbox /usr/local/bin/dassi-sandbox
 
-RUN useradd --create-home dassi
 USER dassi
 WORKDIR /home/dassi
 

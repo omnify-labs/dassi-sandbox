@@ -78,7 +78,7 @@ To install it somewhere else, download the archive from a release, check its sha
 
 ## Without Docker
 
-You need Chromium 148 or later, Node 20.11 or later, the CLI (`npm install -g @dassi_ai/cli@<version>`) and an unpacked archive. Then:
+You need Chromium 148 or later, Node 20.11 or later, the CLI (`npm install -g @dassi_ai/cli@<version>`) and an archive unpacked into a folder the browser's user can write to: Chromium writes an index of the build's block rule there when it loads the build, and refuses to load it otherwise. Then:
 
 ```sh
 DASSI_EXTENSION_DIR=/path/to/unpacked/archive CHROME_BIN=/path/to/chromium \
