@@ -1,0 +1,68 @@
+#!/usr/bin/env bash
+# Starts headless Chromium with the Dassi standalone build, connects it to the
+# dassi CLI and sets the model. With a task as its argument it runs that task
+# and exits with the result; with none it keeps the browser up for `dassi`
+# commands from another shell.
+#
+# Required:
+#   DASSI_MODEL_ENDPOINT        base URL of an OpenAI-compatible API
+#   DASSI_MODEL_API_KEY         the key for it
+#   DASSI_MODEL                 the model name to send
+# Optional:
+#   DASSI_MODEL_CONTEXT_WINDOW  context window in tokens; without it long tasks are never compacted
+#   DASSI_MODEL_MAX_TOKENS      max output tokens per reply (default 4096)
+#   DASSI_START_URL             the page the browser opens on (default about:blank)
+#   DASSI_WAIT                  how long a task may take (default 10m)
+#   DASSI_OUTPUT_DIR            where the task report is written (default ./result)
+#   DASSI_EXTENSION_DIR         the unpacked standalone build (default /opt/dassi/extension)
+#   DASSI_PROFILE_DIR           browser profile folder (default: a new temporary folder)
+#   CHROME_BIN                  browser binary (default: chromium)
+#   CHROME_FLAGS                extra browser flags
+set -euo pipefail
+
+fail() { echo "dassi-sandbox: $*" >&2; exit 1; }
+
+: "${DASSI_MODEL_ENDPOINT:?dassi-sandbox: set DASSI_MODEL_ENDPOINT to the base URL of an OpenAI-compatible API}"
+: "${DASSI_MODEL_API_KEY:?dassi-sandbox: set DASSI_MODEL_API_KEY}"
+: "${DASSI_MODEL:?dassi-sandbox: set DASSI_MODEL to the model name}"
+
+extension_dir="${DASSI_EXTENSION_DIR:-/opt/dassi/extension}"
+profile_dir="${DASSI_PROFILE_DIR:-$(mktemp -d)}"
+chrome_bin="${CHROME_BIN:-chromium}"
+[ -f "$extension_dir/manifest.json" ] || fail "no extension at $extension_dir"
+
+# shellcheck disable=SC2086 # CHROME_FLAGS is a list of flags
+"$chrome_bin" --headless=new --no-sandbox --disable-gpu --disable-dev-shm-usage \
+  --user-data-dir="$profile_dir" --password-store=basic \
+  --no-first-run --no-default-browser-check \
+  --disable-background-networking --disable-component-update --disable-sync \
+  --load-extension="$extension_dir" --disable-extensions-except="$extension_dir" \
+  ${CHROME_FLAGS:-} "${DASSI_START_URL:-about:blank}" >"$profile_dir/chromium.log" 2>&1 &
+chrome_pid=$!
+trap 'kill "$chrome_pid" 2>/dev/null || true' EXIT
+
+# One JSON field from the CLI's reply on stdin, or nothing when it is absent.
+field() { node -e 'let s="";process.stdin.on("data",(d)=>(s+=d)).on("end",()=>{try{const v=new Function("r","return "+process.argv[1])(JSON.parse(s));if(v!==undefined&&v!==null)console.log(v)}catch{}})' "$1"; }
+
+connected=""
+for _ in $(seq 1 120); do
+  kill -0 "$chrome_pid" 2>/dev/null || { tail -n 20 "$profile_dir/chromium.log" >&2; fail "the browser exited"; }
+  connected="$(dassi list-profiles --json 2>/dev/null | field 'r.data[0].id' || true)"
+  [ -n "$connected" ] && break
+  sleep 0.5
+done
+[ -n "$connected" ] || fail "the browser did not connect to the dassi CLI within 60s"
+
+settings="$(node -e 'const e=process.env;const n=(v)=>(v?Number(v):null);console.log(JSON.stringify({action:"standalone_configure",endpoint:e.DASSI_MODEL_ENDPOINT,apiKey:e.DASSI_MODEL_API_KEY,model:e.DASSI_MODEL,contextWindow:n(e.DASSI_MODEL_CONTEXT_WINDOW),maxTokens:n(e.DASSI_MODEL_MAX_TOKENS)}))')"
+configured="$(dassi raw "$settings" --json || true)"
+[ "$(echo "$configured" | field 'r.success')" = "true" ] || fail "could not set the model: $(echo "$configured" | field 'r.error')"
+
+if [ "$#" -eq 0 ]; then
+  echo "dassi-sandbox: ready, model $DASSI_MODEL" >&2
+  wait "$chrome_pid"
+  exit
+fi
+
+tab="$(dassi list-tabs --all --json | field 'r.data[0].tabId')"
+[ -n "$tab" ] || fail "the browser has no tab to work in"
+dassi run "$*" --tab "$tab" --wait "${DASSI_WAIT:-10m}" --json --output-dir "${DASSI_OUTPUT_DIR:-./result}"

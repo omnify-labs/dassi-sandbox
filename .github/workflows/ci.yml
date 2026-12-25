@@ -1,0 +1,25 @@
+name: CI
+
+on:
+  pull_request:
+  push:
+    branches: [main]
+  # The release workflow's pin commit is pushed with the workflow token, which starts no run.
+  workflow_dispatch:
+
+permissions:
+  contents: read
+
+jobs:
+  smoke:
+    name: One task in the container
+    runs-on: ubuntu-latest
+    timeout-minutes: 15
+    steps:
+      - uses: actions/checkout@v5
+
+      - name: Build the image
+        run: docker build -t dassi-sandbox .
+
+      - name: Run one task against a stand-in model
+        run: docker run --rm -v "$PWD/test:/test:ro" --entrypoint /test/smoke.sh dassi-sandbox

@@ -1,0 +1,108 @@
+name: Release
+
+# Dassi's release pipeline pushes each released standalone build to the
+# `incoming` branch: one commit holding the archive and release.json. This
+# workflow tests that archive in the container, pins the kit to it and only
+# then publishes it, so a release here is always a build that ran a task.
+
+on:
+  push:
+    branches: [incoming]
+
+permissions:
+  contents: write
+
+concurrency:
+  group: release
+  cancel-in-progress: false
+
+jobs:
+  release:
+    runs-on: ubuntu-latest
+    timeout-minutes: 20
+    env:
+      GH_TOKEN: ${{ github.token }}
+    steps:
+      - name: Check out the kit
+        uses: actions/checkout@v5
+        with:
+          ref: main
+          path: kit
+
+      - name: Check out the archive
+        uses: actions/checkout@v5
+        with:
+          ref: incoming
+          path: incoming
+
+      - name: Read the hand-off
+        id: build
+        run: |
+          set -euo pipefail
+          version=$(jq -er .version incoming/release.json)
+          cli_version=$(jq -er .cliVersion incoming/release.json)
+          archive="dassi-standalone-v${version}.tgz"
+          test -f "incoming/${archive}"
+          {
+            echo "version=${version}"
+            echo "cli_version=${cli_version}"
+            echo "archive=${archive}"
+            echo "sha256=$(sha256sum "incoming/${archive}" | cut -d' ' -f1)"
+          } >> "$GITHUB_OUTPUT"
+
+      - name: A published release is never replaced
+        run: |
+          if gh release view "v${{ steps.build.outputs.version }}" --repo "$GITHUB_REPOSITORY" >/dev/null 2>&1; then
+            echo "::error::v${{ steps.build.outputs.version }} is already published. Its archive and digest stay as they are."
+            exit 1
+          fi
+
+      - name: Run one task in the container with this archive
+        working-directory: kit
+        run: |
+          set -euo pipefail
+          mkdir "$RUNNER_TEMP/archive"
+          cp "../incoming/${{ steps.build.outputs.archive }}" "$RUNNER_TEMP/archive/dassi-standalone.tgz"
+          docker buildx build --load -t dassi-sandbox \
+            --build-context "archive=$RUNNER_TEMP/archive" \
+            --build-arg "DASSI_CLI_VERSION=${{ steps.build.outputs.cli_version }}" .
+          docker run --rm -v "$PWD/test:/test:ro" --entrypoint /test/smoke.sh dassi-sandbox
+
+      - name: Pin the kit to this release
+        id: pin
+        working-directory: kit
+        run: |
+          set -euo pipefail
+          sed -i -E \
+            -e "s/^ARG DASSI_VERSION=.*/ARG DASSI_VERSION=${{ steps.build.outputs.version }}/" \
+            -e "s/^ARG DASSI_SHA256=.*/ARG DASSI_SHA256=${{ steps.build.outputs.sha256 }}/" \
+            -e "s/^ARG DASSI_CLI_VERSION=.*/ARG DASSI_CLI_VERSION=${{ steps.build.outputs.cli_version }}/" \
+            Dockerfile
+          tar -xzOf "../incoming/${{ steps.build.outputs.archive }}" ./LICENSE > DASSI-STANDALONE-LICENSE
+          git config user.name 'github-actions[bot]'
+          git config user.email '41898282+github-actions[bot]@users.noreply.github.com'
+          git commit -am "Pin Dassi standalone build v${{ steps.build.outputs.version }}"
+          git push origin main
+          echo "commit=$(git rev-parse HEAD)" >> "$GITHUB_OUTPUT"
+
+      - name: Publish the release
+        run: |
+          set -euo pipefail
+          cp incoming/release.json release.json
+          {
+            echo "Dassi standalone build v${{ steps.build.outputs.version }}."
+            echo
+            echo '| | |'
+            echo '|---|---|'
+            echo "| Archive | \`${{ steps.build.outputs.archive }}\` |"
+            echo "| sha256 | \`${{ steps.build.outputs.sha256 }}\` |"
+            echo "| Dassi CLI | \`@dassi_ai/cli@${{ steps.build.outputs.cli_version }}\` |"
+            echo
+            echo 'This archive ran a task in the container before it was published. The build is free to use under the terms in its `LICENSE` file; it is not open source.'
+          } > notes.md
+          gh release create "v${{ steps.build.outputs.version }}" \
+            "incoming/${{ steps.build.outputs.archive }}" release.json \
+            --repo "$GITHUB_REPOSITORY" \
+            --target "${{ steps.pin.outputs.commit }}" \
+            --title "v${{ steps.build.outputs.version }}" \
+            --notes-file notes.md --latest
