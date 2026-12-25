@@ -25,7 +25,10 @@ RUN apt-get update \
 
 RUN npm install -g "@dassi_ai/cli@${DASSI_CLI_VERSION}"
 
-RUN useradd --create-home dassi
+# The base image's own user 1000 (`node`), renamed: a folder mounted from a
+# Linux host is most often owned by user 1000.
+RUN usermod --login dassi --home /home/dassi --move-home node \
+ && groupmod --new-name dassi node
 
 # Owned by the browser's user: when Chromium loads the build it writes an index
 # of the build's block rule into this folder, and refuses to load it otherwise.

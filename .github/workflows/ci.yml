@@ -21,5 +21,8 @@ jobs:
       - name: Build the image
         run: docker build -t dassi-sandbox .
 
+      - name: The container runs as user 1000, as the README says
+        run: test "$(docker run --rm --entrypoint id dassi-sandbox -u)" = 1000
+
       - name: Run one task against a stand-in model
         run: docker run --rm -v "$PWD/test:/test:ro" --entrypoint /test/smoke.sh dassi-sandbox
