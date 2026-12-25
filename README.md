@@ -92,7 +92,7 @@ Use Chromium or Chrome for Testing. Google Chrome ignores `--load-extension`, wh
 
 - One browser per container, headless, started with `--no-sandbox` because most containers cannot run Chromium's own sandbox. Treat the container as the boundary.
 - A PDF opened in a tab is shown by Chromium's own viewer, which screenshots cannot see. The store extension uses a viewer hosted by Dassi; this build does not load it.
-- Anything that needs Dassi's servers does not work in this build, such as the Dassi-provided model and the Telegram, WhatsApp and web app connections.
+- Anything that needs Dassi's servers does not work in this build, such as the Dassi-provided model and the Telegram, WhatsApp and web app connections. MCP servers are among them: their list is kept in a Dassi account, so here it is empty.
 - The test in this repository uses a stand-in model. It shows that the build, the browser and the CLI work together; how well a task goes depends on the model you choose.
 
 ## Testing a change here
