@@ -3,8 +3,8 @@
 # The release workflow keeps these three on the newest release that passed the
 # smoke test. Change them together: a build and the CLI must speak the same
 # protocol, and release.json in each release names the CLI it was built with.
-ARG DASSI_VERSION=0.117.0
-ARG DASSI_SHA256=15e6e1deba62300aacc936e4a6e1a319d9191a3a6585011b89289e03520bf1c7
+ARG DASSI_VERSION=0.118.0
+ARG DASSI_SHA256=ed042cb0bf003e2537f8e0e1377c61073992cbcfcb8eece35f038745ab607b88
 ARG DASSI_CLI_VERSION=0.8.1
 
 # The Dassi standalone build, checked against its digest. The release workflow
